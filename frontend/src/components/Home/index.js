@@ -1,144 +1,235 @@
 import { Component } from "react";
-import Cookies from "js-cookie";
-import "./index.css"
+import "./index.css";
 import Avt from "./images/Avt1.png";
+import { io } from "socket.io-client";
 
 class Home extends Component {
   state = {
-    user:null
-  }
+    user: null,
+    joinRoomId: "",
+    joinPassword: "",
+    createRoomId: "",
+    createPassword: "",
+    socketConnected: false,
+  };
 
   componentDidMount() {
-    this.getUserDetails()
+    // ✅ Fetch user profile from backend
+    this.getUserDetails();
+
+    // ✅ Initialize socket (no need to manually send token, cookie is used)
+    this.socket = io("http://localhost:5000", {
+      withCredentials: true,
+      transports: ["websocket"],
+    });
+
+    this.socket.on("connect", () => {
+      console.log("🔌 Socket connected:", this.socket.id);
+      this.setState({ socketConnected: true });
+    });
+
+    this.socket.on("connect_error", (err) => {
+      console.error("❌ Socket connect_error:", err.message);
+    });
   }
 
-  getUserDetails = async ()=>{
-    const token = Cookies.get("jwt_token");
+  componentWillUnmount() {
+    if (this.socket) {
+      this.socket.disconnect();
+    }
+  }
 
-    if (!token) {
+  // ======================
+  // Fetch user profile
+  // ======================
+  getUserDetails = async () => {
+    try {
+      const response = await fetch("http://localhost:5000/api/auth/me", {
+        method: "GET",
+        credentials: "include", // ✅ cookie travels
+        headers: {
+          "Content-Type": "application/json",
+        },
+      });
+
+      const data = await response.json();
+      if (response.ok) {
+        this.setState({ user: data });
+      } else {
+        alert(data.error_msg || "Cannot fetch profile");
+        this.props.history.replace("/login");
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Error fetching profile");
       this.props.history.replace("/login");
-      return;
     }
+  };
 
-    const url = 'http://localhost:5000/me'
-    const options = {
-        method:"GET",
-        headers:{
-            "Content-Type":"application/json",
-            Authorization:token,
+  // ======================
+  // Join room
+  // ======================
+  handleJoinRoom = async (e) => {
+    e.preventDefault();
+    const { joinRoomId, joinPassword } = this.state;
+
+    try {
+      const response = await fetch("http://localhost:5000/api/rooms/join", {
+        method: "POST",
+        credentials: "include", // ✅ send cookie
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ roomId: joinRoomId, password: joinPassword }),
+      });
+
+      const data = await response.json();
+      if (response.ok) {
+        alert(data.success_msg);
+
+        if (this.socket && this.state.socketConnected) {
+          this.socket.emit("join", { roomId: joinRoomId });
         }
-    }
 
-    const response = await fetch(url,options)
-    const data = await response.json()
+        this.props.history.push(`/meeting?roomId=${joinRoomId}`);
+      } else {
+        alert(data.error_msg || "Failed to join room");
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Error joining room");
+    }
+  };
 
-    if(response.ok){
-        this.setState({user:data})
+  // ======================
+  // Create room
+  // ======================
+  handleCreateRoom = async (e) => {
+    e.preventDefault();
+    const { createRoomId, createPassword } = this.state;
+
+    try {
+      const response = await fetch("http://localhost:5000/api/rooms/create", {
+        method: "POST",
+        credentials: "include", // ✅ send cookie
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ roomId: createRoomId, password: createPassword }),
+      });
+
+      const data = await response.json();
+      if (response.ok) {
+        alert(data.success_msg);
+
+        if (this.socket && this.state.socketConnected) {
+          this.socket.emit("join", { roomId: createRoomId }); // Emit join after create
+        }
+
+        this.props.history.push(`/meeting?roomId=${createRoomId}`);
+      } else {
+        alert(data.error_msg || "Failed to create room");
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Error creating room");
     }
-    else{
-        alert('can not able to fetch profile')
-    }
-  }
+  };
 
   render() {
-    const { user } = this.state;
+    const {
+      user,
+      joinRoomId,
+      joinPassword,
+      createRoomId,
+      createPassword,
+      socketConnected,
+    } = this.state;
 
-    if (!user) {
-      return <h2>Loading...</h2>;
-    }
+    if (!user) return <h2>Loading...</h2>;
 
     return (
       <div className="room-container">
-  {/* Header - Full Width */}
-  <header className="roomtitle-card">
-    <h1 className="brand-title">BubbleSpace</h1>
-    <div className="profile">
-      <span className="profile-name">Profile</span>
-      <img
-        src={user.avatar || "https://via.placeholder.com/40"}
-        alt="User Avatar"
-        className="profile-avatar"
-      />
-    </div>
-  </header>
-
-  {/* Main Content Split */}
-  <div className="main-content">
-    {/* Left Section - Forms */}
-    <div className="form-section">
-      {/* Join Virtual Space */}
-      <form className="form-block">
-        <h2 className="form-title">
-            Join your <span className="highlight">Virtual Space</span>
-        </h2>
-        <input 
-            type="text"
-            placeholder="Room ID"
-            className="join-room-id-field"
+        <header className="roomtitle-card">
+          <h1 className="brand-title">BubbleSpace</h1>
+          <div className="profile">
+            <span className="profile-name">{user.name}</span>
+            <img
+              src={user.avatar || "https://via.placeholder.com/40"}
+              alt="User Avatar"
+              className="profile-avatar"
             />
-        <input
-            type="text"
-            placeholder="password"
-            className="join-room-pass-field"
-            />
-        <button className="btn create-btn" type="submit">
-            Join
-        </button>
+          </div>
+        </header>
 
-      </form>
+        <div className="main-content">
+          <div className="form-section">
+            <p style={{ color: socketConnected ? "green" : "red" }}>
+              {socketConnected ? "🟢 Socket Connected" : "🔴 Socket Disconnected"}
+            </p>
 
-      {/* Divider */}
-      <hr className="divider" />
+            {/* Join Room */}
+            <form className="form-block" onSubmit={this.handleJoinRoom}>
+              <h2 className="form-title">
+                Join your <span className="highlight">Virtual Space</span>
+              </h2>
+              <input
+                type="text"
+                placeholder="Room ID"
+                value={joinRoomId}
+                onChange={(e) => this.setState({ joinRoomId: e.target.value })}
+                className="join-room-id-field"
+                required
+              />
+              <input
+                type="password"
+                placeholder="Password"
+                value={joinPassword}
+                onChange={(e) => this.setState({ joinPassword: e.target.value })}
+                className="join-room-pass-field"
+                required
+              />
+              <button className="btn create-btn" type="submit">
+                Join
+              </button>
+            </form>
 
-      {/* Create Virtual Space */}
-      <form className="form-block">
-        <h2 className="form-title">
-            Create your <span className="highlight">Virtual Space</span>
-        </h2>
-        <input 
-            type="text"
-            placeholder="Create Room ID"
-            className="create-room-id-field"
-            />
-        <input
-            type="text"
-            placeholder="Create password"
-            className="create-room-pass-field"
-            />
-        <button className="btn create-btn" type="submit">
-            Create room
-        </button>
+            <hr className="divider" />
 
-      </form>
-      
-    </div>
+            {/* Create Room */}
+            <form className="form-block" onSubmit={this.handleCreateRoom}>
+              <h2 className="form-title">
+                Create your <span className="highlight">Virtual Space</span>
+              </h2>
+              <input
+                type="text"
+                placeholder="Create Room ID"
+                value={createRoomId}
+                onChange={(e) => this.setState({ createRoomId: e.target.value })}
+                className="create-room-id-field"
+                required
+              />
+              <input
+                type="password"
+                placeholder="Create Password"
+                value={createPassword}
+                onChange={(e) => this.setState({ createPassword: e.target.value })}
+                className="create-room-pass-field"
+                required
+              />
+              <button className="btn create-btn" type="submit">
+                Create Room
+              </button>
+            </form>
+          </div>
 
-    {/* Right Section - Illustration */}
-    <div className="Image">
-      <img src={Avt} alt="Virtual Space Illustration" />
-    </div>
-  </div>
-</div>
+          <div className="Image">
+            <img src={Avt} alt="Virtual Space Illustration" />
+          </div>
+        </div>
+      </div>
     );
   }
 }
 
 export default Home;
-
-
-<div className="form-block">
-        <h2 className="form-title">
-          Create your <span className="highlight">Virtual Space</span>
-        </h2>
-        <input
-          type="text"
-          placeholder="Create room Id"
-          className="input-field"
-        />
-        <input
-          type="password"
-          placeholder="Create password"
-          className="input-field"
-        />
-        <button className="btn create-btn">Create space</button>
-      </div>

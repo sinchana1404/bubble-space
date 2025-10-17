@@ -1,8 +1,7 @@
 import React, { Component } from "react";
-import Cookies from 'js-cookie'
+import { withRouter } from 'react-router-dom'
 import "./index.css";
 
-// Import your avatar images
 import A1 from "./images/A1.png";
 import A2 from "./images/A2.png";
 import A3 from "./images/A3.png";
@@ -12,62 +11,76 @@ import A6 from "./images/A6.png";
 import A7 from "./images/A7.png";
 import A8 from "./images/A8.png";
 
-class Avatar extends Component {
+class Avatars extends Component {
   constructor(props) {
     super(props);
-    this.state = { // default name
-      selectedAvatar: A1, // default avatar
+    this.state = {
+      selectedAvatar: A1,
+      saving: false,
     };
   }
 
+  _isMounted = false;
+
+  componentDidMount() {
+    this._isMounted = true;
+  }
+
+  componentWillUnmount() {
+    this._isMounted = false;
+  }
+
   handleAvatarClick = (avatar) => {
-    this.setState({ selectedAvatar: avatar });
+    if (this._isMounted) {
+      this.setState({ selectedAvatar: avatar });
+    }
   };
 
   handleOk = async () => {
-    const{selectedAvatar} = this.state
-    
-    const token = Cookies.get('jwt_token')
+    const { selectedAvatar } = this.state;
+    const { history } = this.props;
 
-    const url = 'http://localhost:5000/avatar'
-    const options = {
-      method:"PUT",
-      headers:{
-        "Content-Type":"application/json",
-        Authorization:token
-      },
-      body:JSON.stringify({avatar:selectedAvatar})
+    if (this._isMounted) this.setState({ saving: true });
+
+    try {
+      const response = await fetch("http://localhost:5000/api/avatar", {
+        method: "PUT",
+        credentials: "include", // ✅ ensures jwt_token cookie is sent
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ avatar: selectedAvatar }),
+      });
+
+      const data = await response.json();
+
+      if (response.ok) {
+        alert("Avatar saved successfully");
+        history.replace("/"); // ✅ safe redirect
+      } else {
+        alert(data.error_msg || "Error saving avatar");
+      }
+    } catch (err) {
+      console.error("Avatar update error:", err);
+      alert("Server error while saving avatar");
+    } finally {
+      if (this._isMounted) this.setState({ saving: false });
     }
-
-    const response = await fetch(url,options)
-    const data = await response.json()
-
-    if(response.ok){
-      alert('Avatar saved successfully')
-      const {history} = this.props
-      history.replace('/')
-    }else{
-      alert(data.error_msg || "Error saving avatar")
-    }
-
   };
 
   render() {
-    const { selectedAvatar } = this.state;
+    const { selectedAvatar, saving } = this.state;
     const avatars = [A1, A2, A3, A4, A5, A6, A7, A8];
 
     return (
       <div className="avatar-page">
         <div className="avatar-card">
-          {/* Username */}
           <h2 className="avatar-username">Choose your avatar</h2>
 
-          {/* Selected Avatar */}
           <div className="selected-avatar">
             <img src={selectedAvatar} alt="selected avatar" />
           </div>
 
-          {/* Avatar Grid */}
           <div className="avatar-grid">
             {avatars.map((avatar, index) => (
               <img
@@ -80,9 +93,8 @@ class Avatar extends Component {
             ))}
           </div>
 
-          {/* OK Button */}
-          <button className="ok-btn" onClick={this.handleOk}>
-            OK
+          <button className="ok-btn" onClick={this.handleOk} disabled={saving}>
+            {saving ? "Saving..." : "OK"}
           </button>
         </div>
       </div>
@@ -90,4 +102,4 @@ class Avatar extends Component {
   }
 }
 
-export default Avatar;
+export default withRouter(Avatars);

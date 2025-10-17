@@ -45,7 +45,7 @@ class Signup extends Component {
     const {name,email,password} = this.state
     const userDetails = {name,email,password}
 
-    const url = "http://localhost:5000/signup";
+    const url = "http://localhost:5000/api/auth/signup";
 
     const options = {
       method:'POST',

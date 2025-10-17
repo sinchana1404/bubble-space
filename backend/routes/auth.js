@@ -1,33 +1,47 @@
-const express = require('express')
-const bcrypt = require('bcryptjs')
-const jwt = require('jsonwebtoken')
-const User = require('../models/User')
-const router = express.Router()
+// routes/auth.js
+const express = require("express");
+const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
+const User = require("../models/User");
+const router = express.Router();
 
+// Middleware: try Authorization header (Bearer) or cookie
+const authMiddleware = (req, res, next) => {
+  // Try Authorization header first
+  const authHeader = req.headers["authorization"] || "";
+  let token = null;
 
-//middleware function
-const authMiddleware = (req,res,next)=>{
-    const token = req.headers['authorization']
-    if (!token){
-        return res.status(401).json({erroe_msg:"no token provided"})
+  if (authHeader && typeof authHeader === "string") {
+    // Support "Bearer <token>" or raw token
+    if (authHeader.startsWith("Bearer ")) {
+      token = authHeader.slice(7).trim();
+    } else if (authHeader.trim()) {
+      token = authHeader.trim();
     }
-    try{
-        const decoded = jwt.verify(token,process.env.JWT_SECRET)
-        req.userId = decoded.id
-        next();
-    }catch(err){
-        return res.status(401).json({error_msg:"Invalid token"})
-    }
-}
+  }
 
+  // Fallback to cookie (requires cookie-parser middleware in your app)
+  if (!token) {
+    token = req.cookies?.jwt_token || null;
+  }
 
-//me
+  if (!token) return res.status(401).json({ error_msg: "No token provided" });
+
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    req.userId = decoded.id;
+    next();
+  } catch (err) {
+    console.error("authMiddleware verify error:", err);
+    return res.status(401).json({ error_msg: "Invalid token" });
+  }
+};
+
+// GET /api/auth/me
 router.get("/me", authMiddleware, async (req, res) => {
   try {
-    const user = await User.findById(req.userId).select("-password"); // don’t send password
-    if (!user) {
-      return res.status(404).json({ error_msg: "User not found" });
-    }
+    const user = await User.findById(req.userId).select("-password");
+    if (!user) return res.status(404).json({ error_msg: "User not found" });
     res.json(user);
   } catch (err) {
     console.error(err);
@@ -35,79 +49,64 @@ router.get("/me", authMiddleware, async (req, res) => {
   }
 });
 
+// Signup (does NOT auto-login)
+router.post("/signup", async (req, res) => {
+  try {
+    const { name, email, password } = req.body;
 
-//avatar uplode
-router.put('/avatar',authMiddleware, async(req,res)=>{
-    try{
-        const {avatar} = req.body 
-
-        if(!avatar){
-            return res.status(400).json({error_msg:"Avatar is required"})
-        }
-        const user = await User.findByIdAndUpdate(
-            req.userId,
-            {avatar},
-            {new:true}
-        )
-
-        res.json({Success_msg:"avatar updated successfully", avatar:user.avatar})
-    }catch(err){
-        console.log(err)
-        res.status(500).json({error_msg:"server error"})
+    if (!name || !email || !password) {
+      return res.status(400).json({ error_msg: "Missing required fields" });
     }
-})
 
+    const existingUser = await User.findOne({ email });
+    if (existingUser) return res.status(400).json({ error_msg: "User already exists" });
 
+    const hashedPassword = await bcrypt.hash(password, 10);
+    const newUser = new User({ name, email, password: hashedPassword });
+    await newUser.save();
 
-//signup
-router.post('/signup', async(req,res)=>{
-    try{
-        const{name,email,password} = req.body
+    res.status(201).json({ success_msg: "User registered successfully" });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error_msg: "Server error" });
+  }
+});
 
-        const existingUser = await User.findOne({email})
-        if(existingUser){
-            return res.status(400).json({error_msg:"User already exist"})
-        }
+// Login (sets httpOnly cookie) — also return jwt_token in JSON for compatibility
+router.post("/login", async (req, res) => {
+  try {
+    const { email, password } = req.body;
+    if (!email || !password) return res.status(400).json({ error_msg: "Missing email or password" });
 
-        const hashedPassword = await bcrypt.hash(password,10)
+    const user = await User.findOne({ email });
+    if (!user) return res.status(400).json({ error_msg: "Invalid email" });
 
-        const newUser = new User({name,email,password:hashedPassword})
-        await newUser.save()
+    const isMatch = await bcrypt.compare(password, user.password);
+    if (!isMatch) return res.status(400).json({ error_msg: "Invalid password" });
 
-        // const token = jwt.sign({id:newUser._id}, process.env.JWT_SECRET,{expiresIn:'30d'})
-        
-        res.status(201).json({success_msg:"User registered successfully"})
-    }catch{
-        res.status(500).json({error_msg:'Server error'})
-    }
-})
+    const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: "30d" });
 
+    // Set cookie (httpOnly, secure only on production)
+    res.cookie("jwt_token", token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
+    });
 
+    // return user (no password) and token for client-side convenience
+    const safeUser = {
+      _id: user._id,
+      name: user.name,
+      email: user.email,
+      avatar: user.avatar,
+    };
 
-//login
-router.post('/login', async(req,res)=>{
-    try{
-        const{email,password} = req.body
-
-        const user = await User.findOne({email})
-        if(!user){
-            return res.status(400).json({error_msg:"Invalid email"})
-        }
-
-
-        const isMatch = await bcrypt.compare(password,user.password)
-        if(!isMatch){
-            return res.status(400).json({error_msg:'Invalid password'})
-        }
-
-        const token = jwt.sign({id:user._id},process.env.JWT_SECRET,{expiresIn:'30d'})
-
-        res.status(201).json({jwt_token:token})
-    }
-    catch(err){
-        console.log(err)
-        res.status(500).json({error_msg:"server error"})
-    }
-})
+    res.json({ success_msg: "Login successful", user: safeUser, jwt_token: token });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error_msg: "Server error" });
+  }
+});
 
 module.exports = router;
